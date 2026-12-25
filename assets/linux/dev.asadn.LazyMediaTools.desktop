@@ -10,3 +10,4 @@ Categories=AudioVideo;Video;
 Keywords=ffmpeg;image;video;compress;convert;editor;media;
 StartupNotify=true
 StartupWMClass=dev.asadn.LazyMediaTools
+X-AppImage-Version=1.0.0

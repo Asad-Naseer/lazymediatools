@@ -13,21 +13,12 @@ pub const APP_ID: &str = "dev.asadn.LazyMediaTools";
 /// Application version, taken from `Cargo.toml`.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// A feature planned for a section, shown on its placeholder page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PlannedFeature {
-    pub title: &'static str,
-    pub summary: &'static str,
-}
-
 /// Static description of one tool section (Image, Video, Editor).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolPage {
     pub title: &'static str,
     pub glyph: &'static str,
     pub tagline: &'static str,
-    pub intro: &'static str,
-    pub planned: &'static [PlannedFeature],
 }
 
 /// Top-level sections reachable from the sidebar.
@@ -42,10 +33,10 @@ pub enum Section {
 impl Section {
     pub const ALL: [Self; 4] = [Self::Home, Self::Image, Self::Video, Self::Editor];
 
-    /// Emoji shown next to the section in the sidebar.
+    /// Short terminal tag shown next to the section in the sidebar.
     pub const fn glyph(self) -> &'static str {
         match self {
-            Self::Home => "🏠",
+            Self::Home => "~",
             Self::Image => image::PAGE.glyph,
             Self::Video => video::PAGE.glyph,
             Self::Editor => editor::PAGE.glyph,

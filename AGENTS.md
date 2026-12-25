@@ -4,9 +4,9 @@ Guidance for coding agents working in this repository.
 
 ## Project
 
-Lazy Media Tools — a Linux-native desktop toolbox (Rust, edition 2024, egui/eframe 0.38) for image and video jobs. It shells out to the device's own `ffmpeg`/`ffprobe` and ships as an AppImage. App ID, desktop file, and icon share the name `dev.asadn.LazyMediaTools`. Private repo: `Asad-Naseer/lazymediatools`, branch `main`.
+Lazy Media Tools — a Linux-native desktop toolbox (Rust, edition 2024, egui/eframe 0.38) for image and video jobs. It shells out to the device's own `ffmpeg`/`ffprobe` and ships as an AppImage. App ID, desktop file, and icon share the name `dev.asadn.LazyMediaTools`. Repo: `Asad-Naseer/lazymediatools`, branch `main`.
 
-Status: the GUI shell, ffmpeg detection, and AppImage pipeline work. The Image, Video, and Editor pages are placeholders awaiting specs.
+Status: v1.0.0 — Image page (target-size compression, resize, format conversion), Video page (target-size compression, resize, format conversion) and Editor page (clip timeline with trim/split/reorder, speed, black-box and text overlays, scrubbing/playback preview with rendered smooth-motion cache, undo, single-pass export) work.
 
 ## Be succinct
 
@@ -24,6 +24,7 @@ Status: the GUI shell, ffmpeg detection, and AppImage pipeline work. The Image, 
 | Task | Command |
 | --- | --- |
 | Run | `cargo run` |
+| Dev loop | `./scripts/dev.sh` (rebuilds + relaunches on save) |
 | Test | `cargo test` |
 | Lint | `cargo clippy --all-targets -- -D warnings` |
 | Format | `cargo fmt` / `cargo fmt --check` |
@@ -32,14 +33,20 @@ Status: the GUI shell, ffmpeg detection, and AppImage pipeline work. The Image, 
 
 Launching the app opens a real window on the user's desktop; keep smoke tests brief and kill the process afterwards.
 
+**Dev loop:** start `./scripts/dev.sh` in a visible terminal window (e.g. `kitty --title "lazymediatools dev" ...`) so the user can stop it with Ctrl+C — never detach/background it.
+
 ## Layout
 
 - `src/main.rs` — window setup (app ID, icon, size) and `eframe::run_native`.
 - `src/app.rs` — all UI: sidebar, Home, runtime check, tool pages, theme helpers, tests.
 - `src/ffmpeg.rs` — PATH lookup and version probing for `ffmpeg`/`ffprobe`; unit-tested.
-- `src/tools/{mod,image,video,editor}.rs` — `Section` enum and static placeholder metadata (`ToolPage`, `PlannedFeature`).
+- `src/image.rs` — image probing and ffmpeg export pipeline (target-size compression, resizing, conversion); unit-tested.
+- `src/video.rs` — video probing and ffmpeg export pipeline (2-pass target-size encoding, height presets, MP4/MKV H.264/AAC conversion); unit-tested.
+- `src/editor.rs` — timeline model, preview frame decoding and single-pass ffmpeg timeline export (trims, audio levels/fades, drawbox/drawtext overlays); unit-tested.
+- `src/tools/{mod,image,video,editor}.rs` — `Section` enum and static section metadata (`ToolPage`).
 - `assets/` — icon SVG/PNG, `.desktop` entry, AppStream metainfo.
 - `scripts/build-appimage.sh` — release build, AppDir staging, appimagetool (cached in `~/.cache/lazymediatools`).
+- `scripts/dev.sh` — incremental rebuild + relaunch watcher for UI iteration.
 
 ## Conventions and gotchas
 

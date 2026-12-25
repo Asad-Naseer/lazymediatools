@@ -63,9 +63,14 @@ ln -s "usr/bin/lazymediatools" "$APPDIR/AppRun"
 
 mkdir -p "$DIST_DIR"
 echo "==> Packaging $OUTPUT"
+# Write beside the destination and rename into place so a running AppImage
+# does not block the rebuild ("Text file busy").
+TMP_OUTPUT="$OUTPUT.tmp"
+rm -f "$TMP_OUTPUT"
 # APPIMAGE_EXTRACT_AND_RUN lets appimagetool run without FUSE, which is handy
 # on distributions that only ship libfuse3 (Arch, Fedora, ...).
 ARCH="$ARCH" VERSION="$VERSION" APPIMAGE_EXTRACT_AND_RUN=1 \
-    "$APPIMAGETOOL" "$APPDIR" "$OUTPUT"
+    "$APPIMAGETOOL" "$APPDIR" "$TMP_OUTPUT"
+mv -f "$TMP_OUTPUT" "$OUTPUT"
 
 echo "==> Done: $OUTPUT"
