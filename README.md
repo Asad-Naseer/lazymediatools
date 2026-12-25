@@ -10,7 +10,7 @@ Everything runs on your machine using your existing `ffmpeg`/`ffprobe` installat
 
 - **Image:** compress to a target file size, resize, and convert formats.
 - **Video:** compress to a target file size, resize, and convert formats.
-- **Editor:** trim, split, reorder, and duplicate clips; adjust speed; add black-box and text overlays; scrub and preview with audio; export in a single pass.
+- **Editor:** trim, split, reorder, and duplicate clips; adjust speed; add box and text overlays; scrub and preview with audio; export in a single pass.
 - **Updates:** checks GitHub Releases on launch; the `check for updates` button next to the version downloads, verifies, installs, and restarts into a newer AppImage. Offline checks show a red `offline` indicator for 5 seconds.
 
 ## Requirements

@@ -1,5 +1,5 @@
 //! Timeline editing model plus ffmpeg-backed preview frames and single-pass
-//! timeline export (trim, reorder, audio levels, black boxes and text).
+//! timeline export (trim, reorder, audio levels, boxes and text).
 
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;

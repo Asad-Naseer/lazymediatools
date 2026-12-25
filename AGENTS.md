@@ -6,7 +6,7 @@ Guidance for coding agents working in this repository.
 
 Lazy Media Tools — a Linux-native desktop toolbox (Rust, edition 2024, egui/eframe 0.38) for image and video jobs. It shells out to the device's own `ffmpeg`/`ffprobe` and ships as an AppImage. App ID, desktop file, and icon share the name `dev.asadn.LazyMediaTools`. Repo: `Asad-Naseer/lazymediatools`, branch `main`.
 
-Status: v1.0.1 — Image page (target-size compression, resize, format conversion), Video page (target-size compression, resize, format conversion) and Editor page (clip timeline with trim/split/reorder, speed, black-box and text overlays, scrubbing/playback preview with rendered smooth-motion cache, undo, single-pass export) and in-app GitHub Releases updater work.
+Status: v1.0.2 — Image page (target-size compression, resize, format conversion), Video page (target-size compression, resize, format conversion) and Editor page (clip timeline with trim/split/reorder, speed, box and text overlays, scrubbing/playback preview with rendered smooth-motion cache, undo, single-pass export) and in-app GitHub Releases updater work.
 
 ## Be succinct
 

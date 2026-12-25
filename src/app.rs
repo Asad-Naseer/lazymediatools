@@ -649,14 +649,14 @@ impl LazyMediaApp {
             widgets.inactive.bg_stroke = Stroke::new(1.0, border(dark));
             widgets.inactive.fg_stroke = Stroke::new(1.0, text_primary(dark));
             widgets.hovered.corner_radius = CornerRadius::ZERO;
-            widgets.hovered.weak_bg_fill = hover_bg(dark);
-            widgets.hovered.bg_fill = hover_bg(dark);
-            widgets.hovered.bg_stroke = Stroke::new(1.0, border_strong(dark));
+            widgets.hovered.weak_bg_fill = button_hover_fill(dark);
+            widgets.hovered.bg_fill = button_hover_fill(dark);
+            widgets.hovered.bg_stroke = Stroke::new(1.0, accent_border(dark));
             widgets.hovered.fg_stroke = Stroke::new(1.0, text_primary(dark));
             widgets.active.corner_radius = CornerRadius::ZERO;
-            widgets.active.weak_bg_fill = accent_soft(dark);
-            widgets.active.bg_fill = accent_soft(dark);
-            widgets.active.bg_stroke = Stroke::new(1.0, accent_border(dark));
+            widgets.active.weak_bg_fill = button_active_fill(dark);
+            widgets.active.bg_fill = button_active_fill(dark);
+            widgets.active.bg_stroke = Stroke::new(1.0, accent_fill(dark));
             widgets.active.fg_stroke = Stroke::new(1.0, text_primary(dark));
             widgets.open.corner_radius = CornerRadius::ZERO;
             widgets.open.weak_bg_fill = card_bg(dark);
@@ -854,23 +854,31 @@ impl LazyMediaApp {
         } else {
             faint_text(dark)
         };
-        let button = egui::Button::new(RichText::new(label).size(10.0).color(color))
-            .corner_radius(CornerRadius::ZERO)
-            .min_size(Vec2::new(0.0, 18.0))
-            .fill(if highlight {
-                accent_soft(dark)
-            } else {
-                Color32::TRANSPARENT
-            })
-            .stroke(Stroke::new(
-                1.0,
-                if highlight {
-                    accent_border(dark)
+        let response = styled_button(
+            ui,
+            RichText::new(label).size(10.0).color(color),
+            enabled,
+            Vec2::new(0.0, 18.0),
+            ButtonPalette {
+                idle_fill: if highlight {
+                    accent_soft(dark)
                 } else {
-                    border(dark)
+                    Color32::TRANSPARENT
                 },
-            ));
-        let response = ui.add_enabled(enabled, button);
+                idle_stroke: Stroke::new(
+                    1.0,
+                    if highlight {
+                        accent_border(dark)
+                    } else {
+                        border(dark)
+                    },
+                ),
+                hover_fill: button_hover_fill(dark),
+                hover_stroke: Stroke::new(1.0, accent_border(dark)),
+                active_fill: button_active_fill(dark),
+                active_stroke: Stroke::new(1.0, accent_fill(dark)),
+            },
+        );
         let response = if enabled {
             response.on_hover_text(tooltip)
         } else {
@@ -2047,13 +2055,6 @@ impl LazyMediaApp {
             }
         }
 
-        let cut_enabled =
-            active_clip_at(&self.editor.clips, self.editor.playhead).is_some_and(|(index, _)| {
-                editor::can_cut_clip(&self.editor.clips, index, self.editor.playhead)
-            });
-        let remove_enabled =
-            self.editor.selected_clip.is_some() || self.editor.selected_overlay.is_some();
-        let duplicate_enabled = self.editor.selected_clip.is_some();
         let timeline_total = editor::project_duration(&self.editor.clips);
         let fit_pps = if timeline_total > 0.0 {
             self.editor.timeline_view_width.max(1.0) / timeline_total as f32
@@ -2066,16 +2067,13 @@ impl LazyMediaApp {
         let mut add_clips = false;
         let mut add_box = false;
         let mut add_text = false;
-        let mut cut_clicked = false;
-        let mut duplicate_clicked = false;
-        let mut remove_clicked = false;
         let mut undo_clicked = false;
         let mut redo_clicked = false;
         let can_undo = self.editor.can_undo();
         let can_redo = self.editor.can_redo();
         let mut zoom_out = false;
         let mut zoom_in = false;
-        let mut fit_timeline = false;
+        let mut reset_zoom = false;
         let summary = {
             let total = editor::project_duration(&self.editor.clips);
             let (width, height) = editor::project_dimensions(&self.editor.clips);
@@ -2097,29 +2095,11 @@ impl LazyMediaApp {
                         if editor_toolbar_button(ui, "add clips", dark) {
                             add_clips = true;
                         }
-                        if editor_toolbar_button(ui, "+ black box", dark) {
+                        if editor_toolbar_button(ui, "+ box", dark) {
                             add_box = true;
                         }
                         if editor_toolbar_button(ui, "+ text", dark) {
                             add_text = true;
-                        }
-                        if editor_toolbar_button_enabled(ui, "cut", dark, cut_enabled)
-                            .on_hover_text("Split the clip under the playhead (X)")
-                            .clicked()
-                        {
-                            cut_clicked = true;
-                        }
-                        if editor_toolbar_button_enabled(ui, "duplicate", dark, duplicate_enabled)
-                            .on_hover_text("Duplicate the selected clip to its left (d)")
-                            .clicked()
-                        {
-                            duplicate_clicked = true;
-                        }
-                        if editor_toolbar_button_enabled(ui, "remove", dark, remove_enabled)
-                            .on_hover_text("Remove the selected clip or overlay (D)")
-                            .clicked()
-                        {
-                            remove_clicked = true;
                         }
                         if editor_toolbar_button_enabled(ui, "undo", dark, can_undo)
                             .on_hover_text("Undo the last timeline change (Ctrl+Z)")
@@ -2145,11 +2125,13 @@ impl LazyMediaApp {
                         {
                             zoom_in = true;
                         }
-                        if editor_toolbar_button_enabled(ui, "fit", dark, can_zoom_out)
-                            .on_hover_text("Fit the whole timeline in view")
+                        if editor_toolbar_button_enabled(ui, "reset zoom", dark, can_zoom_out)
+                            .on_hover_text(
+                                "Reset the timeline zoom to fit the whole timeline in view",
+                            )
                             .clicked()
                         {
-                            fit_timeline = true;
+                            reset_zoom = true;
                         }
                     });
                 });
@@ -2164,15 +2146,6 @@ impl LazyMediaApp {
         if add_text {
             self.add_editor_overlay(true);
         }
-        if cut_clicked {
-            self.cut_editor_clip();
-        }
-        if duplicate_clicked && let Some(index) = self.editor.selected_clip {
-            self.duplicate_editor_clip(index);
-        }
-        if remove_clicked {
-            self.remove_selected_editor_item();
-        }
         if undo_clicked {
             self.undo_editor_change();
         }
@@ -2185,7 +2158,7 @@ impl LazyMediaApp {
         if zoom_in {
             self.zoom_editor_timeline(1.25);
         }
-        if fit_timeline {
+        if reset_zoom {
             self.fit_editor_timeline();
         }
         ui.add_space(10.0);
@@ -2213,7 +2186,86 @@ impl LazyMediaApp {
                 },
             );
         });
-        ui.add_space(12.0);
+        ui.add_space(10.0);
+
+        let cut_enabled =
+            active_clip_at(&self.editor.clips, self.editor.playhead).is_some_and(|(index, _)| {
+                editor::can_cut_clip(&self.editor.clips, index, self.editor.playhead)
+            });
+        let remove_enabled =
+            self.editor.selected_clip.is_some() || self.editor.selected_overlay.is_some();
+        let duplicate_enabled = self.editor.selected_clip.is_some();
+        let playing = self.editor.playing;
+        let mut toggle_play = false;
+        let mut step_frame = 0_i32;
+        let mut cut_clicked = false;
+        let mut duplicate_clicked = false;
+        let mut remove_clicked = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let play_label = if playing { "pause" } else { "play" };
+            if primary_button(
+                ui,
+                RichText::new(play_label).size(11.0).color(on_accent(dark)),
+                dark,
+                true,
+                Vec2::new(56.0, 24.0),
+            )
+            .on_hover_text("Play or pause the preview with audio (Space)")
+            .clicked()
+            {
+                toggle_play = true;
+            }
+            if editor_control_button(ui, "<", dark, true)
+                .on_hover_text("Back one frame")
+                .clicked()
+            {
+                step_frame = -1;
+            }
+            if editor_control_button(ui, ">", dark, true)
+                .on_hover_text("Forward one frame")
+                .clicked()
+            {
+                step_frame = 1;
+            }
+            ui.add_space(8.0);
+            if editor_control_button(ui, "✂", dark, cut_enabled)
+                .on_hover_text("Split the clip under the playhead (X)")
+                .clicked()
+            {
+                cut_clicked = true;
+            }
+            if editor_control_button(ui, "⎘", dark, duplicate_enabled)
+                .on_hover_text("Duplicate the selected clip to its left (d)")
+                .clicked()
+            {
+                duplicate_clicked = true;
+            }
+            if editor_control_button(ui, "🗑", dark, remove_enabled)
+                .on_hover_text("Remove the selected clip or overlay (D)")
+                .clicked()
+            {
+                remove_clicked = true;
+            }
+        });
+        if toggle_play {
+            self.toggle_editor_playback(ui.ctx());
+        }
+        if step_frame != 0 {
+            self.step_editor_playhead(
+                f64::from(step_frame) / f64::from(editor::project_fps(&self.editor.clips)),
+            );
+        }
+        if cut_clicked {
+            self.cut_editor_clip();
+        }
+        if duplicate_clicked && let Some(index) = self.editor.selected_clip {
+            self.duplicate_editor_clip(index);
+        }
+        if remove_clicked {
+            self.remove_selected_editor_item();
+        }
+        ui.add_space(8.0);
         self.editor_timeline(ui, dark);
         ui.add_space(12.0);
         self.editor_export_bar(ui, dark);
@@ -2271,19 +2323,14 @@ impl LazyMediaApp {
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let export_button = egui::Button::new(
+                    if primary_button(
+                        ui,
                         RichText::new("export").size(13.0).color(on_accent(dark)),
+                        dark,
+                        !self.editor.export_running && self.ffmpeg.is_ready(),
+                        Vec2::new(120.0, 34.0),
                     )
-                    .fill(accent_fill(dark))
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::ZERO)
-                    .min_size(Vec2::new(120.0, 34.0));
-                    if ui
-                        .add_enabled(
-                            !self.editor.export_running && self.ffmpeg.is_ready(),
-                            export_button,
-                        )
-                        .clicked()
+                    .clicked()
                     {
                         start_export = true;
                     }
@@ -2492,8 +2539,6 @@ impl LazyMediaApp {
         let wanted_key = wanted.as_ref().map(|request| request.key.clone());
         let playhead = self.editor.playhead;
         let preview_error = self.editor.preview_error.clone();
-        let mut toggle_play = false;
-        let mut step_frame = 0_i32;
 
         Frame::new()
             .fill(card_bg(dark))
@@ -2508,35 +2553,6 @@ impl LazyMediaApp {
                             .size(10.5)
                             .color(muted_text(dark)),
                     );
-                    ui.add_space(4.0);
-                    let play_label = if playing { "pause" } else { "play" };
-                    let play_button = egui::Button::new(
-                        RichText::new(play_label).size(11.0).color(on_accent(dark)),
-                    )
-                    .fill(accent_fill(dark))
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::ZERO)
-                    .min_size(Vec2::new(56.0, 22.0));
-                    if ui
-                        .add(play_button)
-                        .on_hover_text("Play or pause the preview with audio (Space)")
-                        .clicked()
-                    {
-                        toggle_play = true;
-                    }
-                    ui.add_space(2.0);
-                    if editor_header_button(ui, "<", dark)
-                        .on_hover_text("Back one frame")
-                        .clicked()
-                    {
-                        step_frame = -1;
-                    }
-                    if editor_header_button(ui, ">", dark)
-                        .on_hover_text("Forward one frame")
-                        .clicked()
-                    {
-                        step_frame = 1;
-                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!(
@@ -2569,42 +2585,14 @@ impl LazyMediaApp {
                 let primary_pressed = ui.input(|input| input.pointer.primary_pressed());
                 let primary_down = ui.input(|input| input.pointer.primary_down());
 
-                if primary_pressed
-                    && let Some(pointer) = pointer
-                    && canvas_rect.contains(pointer)
-                {
-                    let mut hit = None;
-                    for index in (0..self.editor.overlays.len()).rev() {
-                        let overlay = &self.editor.overlays[index];
-                        if !overlay.active_at(playhead) {
-                            continue;
-                        }
-                        let bounds = overlay_bounds(overlay, canvas_rect);
-                        let handle = overlay_handle_rect(bounds);
-                        let is_box = matches!(overlay.kind, editor::OverlayKind::Box { .. });
-                        if self.editor.selected_overlay == Some(index) && handle.contains(pointer) {
-                            hit = Some((
-                                index,
-                                if is_box {
-                                    PreviewDragKind::ResizeBox
-                                } else {
-                                    PreviewDragKind::ResizeText
-                                },
-                            ));
-                            break;
-                        }
-                        if bounds.contains(pointer) {
-                            hit = Some((
-                                index,
-                                if is_box {
-                                    PreviewDragKind::MoveBox
-                                } else {
-                                    PreviewDragKind::MoveText
-                                },
-                            ));
-                            break;
-                        }
-                    }
+                if primary_pressed && let Some(pointer) = pointer {
+                    let hit = preview_overlay_hit(
+                        &self.editor.overlays,
+                        self.editor.selected_overlay,
+                        playhead,
+                        canvas_rect,
+                        pointer,
+                    );
                     match hit {
                         Some((index, kind)) => {
                             if self.editor.playing {
@@ -2621,7 +2609,10 @@ impl LazyMediaApp {
                             self.editor.begin_undo_gesture();
                             self.editor.preview_drag = Some(drag);
                         }
-                        None => self.editor.selected_overlay = None,
+                        None if canvas_rect.contains(pointer) => {
+                            self.editor.selected_overlay = None;
+                        }
+                        None => {}
                     }
                 }
 
@@ -2722,28 +2713,21 @@ impl LazyMediaApp {
                             CursorIcon::ResizeNwSe
                         }
                     })
-                } else if let Some(pointer) =
-                    pointer.filter(|pointer| canvas_rect.contains(*pointer))
+                } else if let Some(pointer) = pointer
+                    && let Some((_, kind)) = preview_overlay_hit(
+                        &self.editor.overlays,
+                        self.editor.selected_overlay,
+                        playhead,
+                        canvas_rect,
+                        pointer,
+                    )
                 {
-                    let mut cursor = None;
-                    for index in (0..self.editor.overlays.len()).rev() {
-                        let overlay = &self.editor.overlays[index];
-                        if !overlay.active_at(playhead) {
-                            continue;
+                    Some(match kind {
+                        PreviewDragKind::MoveBox | PreviewDragKind::MoveText => CursorIcon::Grab,
+                        PreviewDragKind::ResizeBox | PreviewDragKind::ResizeText => {
+                            CursorIcon::ResizeNwSe
                         }
-                        let bounds = overlay_bounds(overlay, canvas_rect);
-                        if self.editor.selected_overlay == Some(index)
-                            && overlay_handle_rect(bounds).contains(pointer)
-                        {
-                            cursor = Some(CursorIcon::ResizeNwSe);
-                            break;
-                        }
-                        if bounds.contains(pointer) {
-                            cursor = Some(CursorIcon::Grab);
-                            break;
-                        }
-                    }
-                    cursor
+                    })
                 } else {
                     None
                 };
@@ -2847,7 +2831,26 @@ impl LazyMediaApp {
                             StrokeKind::Inside,
                         );
                         let handle = overlay_handle_rect(bounds);
-                        painter.rect_filled(handle, CornerRadius::ZERO, accent_fill(dark));
+                        let resizing = self.editor.preview_drag.as_ref().is_some_and(|drag| {
+                            drag.overlay == index
+                                && matches!(
+                                    drag.kind,
+                                    PreviewDragKind::ResizeBox | PreviewDragKind::ResizeText
+                                )
+                        });
+                        let handle_active = resizing
+                            || pointer.is_some_and(|pointer| {
+                                overlay_handle_hit_rect(bounds).contains(pointer)
+                            });
+                        painter.rect_filled(
+                            handle,
+                            CornerRadius::ZERO,
+                            if handle_active {
+                                accent_hover_fill(dark)
+                            } else {
+                                accent_fill(dark)
+                            },
+                        );
                         painter.rect_stroke(
                             handle,
                             CornerRadius::ZERO,
@@ -2867,14 +2870,6 @@ impl LazyMediaApp {
                     ui.label(RichText::new(error).size(11.0).color(warn_color(dark)));
                 }
             });
-        if step_frame != 0 {
-            self.step_editor_playhead(
-                f64::from(step_frame) / f64::from(editor::project_fps(&self.editor.clips)),
-            );
-        }
-        if toggle_play {
-            self.toggle_editor_playback(ui.ctx());
-        }
     }
 
     fn editor_inspector(&mut self, ui: &mut egui::Ui, dark: bool) {
@@ -2942,44 +2937,41 @@ impl LazyMediaApp {
                                     .size(12.5)
                                     .color(text_primary(dark)),
                             );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("remove").size(11.0))
-                                            .corner_radius(CornerRadius::ZERO)
-                                            .min_size(Vec2::new(0.0, 24.0)),
-                                    )
-                                    .on_hover_text("Remove this overlay (D)")
-                                    .clicked()
-                                {
-                                    remove_overlay = true;
-                                }
-                                if ui
-                                    .add_enabled(
-                                        index > 0,
-                                        egui::Button::new(RichText::new("down").size(11.0))
-                                            .corner_radius(CornerRadius::ZERO)
-                                            .min_size(Vec2::new(28.0, 24.0)),
-                                    )
-                                    .on_hover_text("Move overlay down (below the other overlay)")
-                                    .clicked()
-                                {
-                                    move_overlay = Some(false);
-                                }
-                                if ui
-                                    .add_enabled(
-                                        index + 1 < overlay_count,
-                                        egui::Button::new(RichText::new("up").size(11.0))
-                                            .corner_radius(CornerRadius::ZERO)
-                                            .min_size(Vec2::new(28.0, 24.0)),
-                                    )
-                                    .on_hover_text("Move overlay up (above the other overlay)")
-                                    .clicked()
-                                {
-                                    move_overlay = Some(true);
-                                }
-                            });
+                        });
+                        ui.add_space(3.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let move_up = egui::Button::new(RichText::new("move up").size(11.0))
+                                .corner_radius(CornerRadius::ZERO)
+                                .min_size(Vec2::new(0.0, 24.0));
+                            if ui
+                                .add_enabled(index + 1 < overlay_count, move_up)
+                                .on_hover_text("Move overlay up (above the other overlay)")
+                                .clicked()
+                            {
+                                move_overlay = Some(true);
+                            }
+                            let move_down =
+                                egui::Button::new(RichText::new("move down").size(11.0))
+                                    .corner_radius(CornerRadius::ZERO)
+                                    .min_size(Vec2::new(0.0, 24.0));
+                            if ui
+                                .add_enabled(index > 0, move_down)
+                                .on_hover_text("Move overlay down (below the other overlay)")
+                                .clicked()
+                            {
+                                move_overlay = Some(false);
+                            }
+                            let remove = egui::Button::new(RichText::new("remove").size(11.0))
+                                .corner_radius(CornerRadius::ZERO)
+                                .min_size(Vec2::new(0.0, 24.0));
+                            if ui
+                                .add(remove)
+                                .on_hover_text("Remove this overlay (D)")
+                                .clicked()
+                            {
+                                remove_overlay = true;
+                            }
                         });
                         ui.add_space(4.0);
                         ui.label(
@@ -3045,7 +3037,7 @@ impl LazyMediaApp {
                                 height,
                             } => {
                                 ui.label(
-                                    RichText::new("// black box")
+                                    RichText::new("// box")
                                         .size(10.0)
                                         .color(faint_text(dark)),
                                 );
@@ -3308,23 +3300,19 @@ impl LazyMediaApp {
                                 } else {
                                     text_primary(dark)
                                 };
-                                let button = egui::Button::new(
+                                if toggle_button(
+                                    ui,
                                     RichText::new(label).size(10.5).color(text_color),
+                                    dark,
+                                    true,
+                                    Vec2::new(0.0, 24.0),
+                                    active,
                                 )
-                                .fill(if active { accent_soft(dark) } else { card_bg(dark) })
-                                .stroke(Stroke::new(
-                                    1.0,
-                                    if active { accent_border(dark) } else { border(dark) },
+                                .on_hover_text(format!(
+                                    "Set clip speed to {label} and keep pitch {}",
+                                    if clip.keep_pitch { "on" } else { "off" }
                                 ))
-                                .corner_radius(CornerRadius::ZERO)
-                                .min_size(Vec2::new(0.0, 24.0));
-                                if ui
-                                    .add(button)
-                                    .on_hover_text(format!(
-                                        "Set clip speed to {label} and keep pitch {}",
-                                        if clip.keep_pitch { "on" } else { "off" }
-                                    ))
-                                    .clicked()
+                                .clicked()
                                 {
                                     clip.set_speed(value);
                                     speed_changed = true;
@@ -3380,24 +3368,20 @@ impl LazyMediaApp {
                                 } else {
                                     text_primary(dark)
                                 };
-                                let button = egui::Button::new(
+                                if toggle_button(
+                                    ui,
                                     RichText::new(label).size(10.5).color(text_color),
+                                    dark,
+                                    true,
+                                    Vec2::new(0.0, 24.0),
+                                    active,
                                 )
-                                .fill(if active { accent_soft(dark) } else { card_bg(dark) })
-                                .stroke(Stroke::new(
-                                    1.0,
-                                    if active { accent_border(dark) } else { border(dark) },
-                                ))
-                                .corner_radius(CornerRadius::ZERO)
-                                .min_size(Vec2::new(0.0, 24.0));
-                                if ui
-                                    .add(button)
-                                    .on_hover_text(match value {
-                                        1 => "Speed-compensated: source fps ÷ speed",
-                                        2 => "Double the generated frame rate",
-                                        _ => "Triple the generated frame rate",
-                                    })
-                                    .clicked()
+                                .on_hover_text(match value {
+                                    1 => "Speed-compensated: source fps ÷ speed",
+                                    2 => "Double the generated frame rate",
+                                    _ => "Triple the generated frame rate",
+                                })
+                                .clicked()
                                 {
                                     clip.frame_multiplier = value;
                                     frame_changed = true;
@@ -3478,22 +3462,21 @@ impl LazyMediaApp {
                                         cancel_render = true;
                                     }
                                 } else {
-                                    let render_button = egui::Button::new(
+                                    if toggle_button(
+                                        ui,
                                         RichText::new("render")
                                             .size(10.5)
                                             .color(accent_text(dark)),
+                                        dark,
+                                        true,
+                                        Vec2::new(0.0, 24.0),
+                                        true,
                                     )
-                                    .fill(accent_soft(dark))
-                                    .stroke(Stroke::new(1.0, accent_border(dark)))
-                                    .corner_radius(CornerRadius::ZERO)
-                                    .min_size(Vec2::new(0.0, 24.0));
-                                    if ui
-                                        .add(render_button)
-                                        .on_hover_text(
-                                            "Render this clip's smooth-motion frames to a cache \
-                                             so preview playback stays smooth",
-                                        )
-                                        .clicked()
+                                    .on_hover_text(
+                                        "Render this clip's smooth-motion frames to a cache \
+                                         so preview playback stays smooth",
+                                    )
+                                    .clicked()
                                     {
                                         start_render = true;
                                     }
@@ -3603,7 +3586,7 @@ impl LazyMediaApp {
                 } else {
                     ui.label(
                         RichText::new(
-                            "Select a clip, black box or text to edit it. Scrub the timeline \
+                            "Select a clip, box or text to edit it. Scrub the timeline \
                              ruler to preview any moment.",
                         )
                         .size(11.5)
@@ -4612,15 +4595,15 @@ impl LazyMediaApp {
                 target_size_card(ui, &mut self.image.target, min, info.size_bytes, dark);
                 ui.add_space(12.0);
 
-                let export_button =
-                    egui::Button::new(RichText::new("export").size(13.0).color(on_accent(dark)))
-                        .fill(accent_fill(dark))
-                        .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::ZERO)
-                        .min_size(Vec2::new(ui.available_width(), 36.0));
-                if ui
-                    .add_enabled(self.ffmpeg.is_ready(), export_button)
-                    .clicked()
+                let width = ui.available_width();
+                if primary_button(
+                    ui,
+                    RichText::new("export").size(13.0).color(on_accent(dark)),
+                    dark,
+                    self.ffmpeg.is_ready(),
+                    Vec2::new(width, 36.0),
+                )
+                .clicked()
                 {
                     let target = (self.image.target.target_bytes < info.size_bytes)
                         .then_some(self.image.target.target_bytes);
@@ -4683,15 +4666,15 @@ impl LazyMediaApp {
                 target_size_card(ui, &mut self.video.target, min, info.size_bytes, dark);
                 ui.add_space(12.0);
 
-                let export_button =
-                    egui::Button::new(RichText::new("export").size(13.0).color(on_accent(dark)))
-                        .fill(accent_fill(dark))
-                        .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::ZERO)
-                        .min_size(Vec2::new(ui.available_width(), 36.0));
-                if ui
-                    .add_enabled(self.ffmpeg.is_ready(), export_button)
-                    .clicked()
+                let width = ui.available_width();
+                if primary_button(
+                    ui,
+                    RichText::new("export").size(13.0).color(on_accent(dark)),
+                    dark,
+                    self.ffmpeg.is_ready(),
+                    Vec2::new(width, 36.0),
+                )
+                .clicked()
                 {
                     let target = (self.video.target.target_bytes < info.size_bytes)
                         .then_some(self.video.target.target_bytes);
@@ -5676,7 +5659,50 @@ fn overlay_bounds(overlay: &editor::Overlay, canvas: egui::Rect) -> egui::Rect {
 }
 
 fn overlay_handle_rect(bounds: egui::Rect) -> egui::Rect {
-    egui::Rect::from_center_size(bounds.right_bottom(), Vec2::splat(11.0))
+    egui::Rect::from_center_size(bounds.right_bottom(), Vec2::splat(12.0))
+}
+
+fn overlay_handle_hit_rect(bounds: egui::Rect) -> egui::Rect {
+    egui::Rect::from_center_size(bounds.right_bottom(), Vec2::splat(24.0))
+}
+
+fn preview_overlay_hit(
+    overlays: &[editor::Overlay],
+    selected_overlay: Option<usize>,
+    playhead: f64,
+    canvas: egui::Rect,
+    pointer: egui::Pos2,
+) -> Option<(usize, PreviewDragKind)> {
+    if let Some(index) = selected_overlay
+        && let Some(overlay) = overlays.get(index)
+        && overlay.active_at(playhead)
+    {
+        let bounds = overlay_bounds(overlay, canvas);
+        if overlay_handle_hit_rect(bounds).contains(pointer) {
+            let kind = match overlay.kind {
+                editor::OverlayKind::Box { .. } => PreviewDragKind::ResizeBox,
+                editor::OverlayKind::Text { .. } => PreviewDragKind::ResizeText,
+            };
+            return Some((index, kind));
+        }
+    }
+    if !canvas.contains(pointer) {
+        return None;
+    }
+    for index in (0..overlays.len()).rev() {
+        let overlay = &overlays[index];
+        if !overlay.active_at(playhead) {
+            continue;
+        }
+        if overlay_bounds(overlay, canvas).contains(pointer) {
+            let kind = match overlay.kind {
+                editor::OverlayKind::Box { .. } => PreviewDragKind::MoveBox,
+                editor::OverlayKind::Text { .. } => PreviewDragKind::MoveText,
+            };
+            return Some((index, kind));
+        }
+    }
+    None
 }
 
 fn clip_drop_index(clips: &[editor::Clip], dragged: usize, pointer_time: f64) -> usize {
@@ -5773,17 +5799,132 @@ fn truncate_label(text: &str, max_chars: usize) -> String {
     shortened
 }
 
+struct ButtonPalette {
+    idle_fill: Color32,
+    idle_stroke: Stroke,
+    hover_fill: Color32,
+    hover_stroke: Stroke,
+    active_fill: Color32,
+    active_stroke: Stroke,
+}
+
+fn styled_button(
+    ui: &mut egui::Ui,
+    text: impl Into<egui::WidgetText>,
+    enabled: bool,
+    min_size: Vec2,
+    palette: ButtonPalette,
+) -> egui::Response {
+    ui.scope(|ui| {
+        let widgets = &mut ui.style_mut().visuals.widgets;
+        widgets.noninteractive.weak_bg_fill = palette.idle_fill;
+        widgets.noninteractive.bg_stroke = palette.idle_stroke;
+        widgets.inactive.weak_bg_fill = palette.idle_fill;
+        widgets.inactive.bg_stroke = palette.idle_stroke;
+        widgets.hovered.weak_bg_fill = palette.hover_fill;
+        widgets.hovered.bg_stroke = palette.hover_stroke;
+        widgets.active.weak_bg_fill = palette.active_fill;
+        widgets.active.bg_stroke = palette.active_stroke;
+        ui.add_enabled(
+            enabled,
+            egui::Button::new(text)
+                .corner_radius(CornerRadius::ZERO)
+                .min_size(min_size),
+        )
+    })
+    .inner
+}
+
+fn neutral_button(
+    ui: &mut egui::Ui,
+    text: impl Into<egui::WidgetText>,
+    dark: bool,
+    enabled: bool,
+    min_size: Vec2,
+) -> egui::Response {
+    styled_button(
+        ui,
+        text,
+        enabled,
+        min_size,
+        ButtonPalette {
+            idle_fill: card_bg(dark),
+            idle_stroke: Stroke::new(1.0, border_strong(dark)),
+            hover_fill: button_hover_fill(dark),
+            hover_stroke: Stroke::new(1.0, accent_border(dark)),
+            active_fill: button_active_fill(dark),
+            active_stroke: Stroke::new(1.0, accent_fill(dark)),
+        },
+    )
+}
+
+fn toggle_button(
+    ui: &mut egui::Ui,
+    text: impl Into<egui::WidgetText>,
+    dark: bool,
+    enabled: bool,
+    min_size: Vec2,
+    selected: bool,
+) -> egui::Response {
+    if selected {
+        styled_button(
+            ui,
+            text,
+            enabled,
+            min_size,
+            ButtonPalette {
+                idle_fill: accent_soft(dark),
+                idle_stroke: Stroke::new(1.0, accent_border(dark)),
+                hover_fill: button_hover_fill(dark),
+                hover_stroke: Stroke::new(1.0, accent_border(dark)),
+                active_fill: button_active_fill(dark),
+                active_stroke: Stroke::new(1.0, accent_fill(dark)),
+            },
+        )
+    } else {
+        neutral_button(ui, text, dark, enabled, min_size)
+    }
+}
+
+fn primary_button(
+    ui: &mut egui::Ui,
+    text: impl Into<egui::WidgetText>,
+    dark: bool,
+    enabled: bool,
+    min_size: Vec2,
+) -> egui::Response {
+    styled_button(
+        ui,
+        text,
+        enabled,
+        min_size,
+        ButtonPalette {
+            idle_fill: accent_fill(dark),
+            idle_stroke: Stroke::NONE,
+            hover_fill: accent_hover_fill(dark),
+            hover_stroke: Stroke::NONE,
+            active_fill: accent_active_fill(dark),
+            active_stroke: Stroke::NONE,
+        },
+    )
+}
+
 fn editor_toolbar_button(ui: &mut egui::Ui, label: &str, dark: bool) -> bool {
     editor_toolbar_button_enabled(ui, label, dark, true).clicked()
 }
 
-fn editor_header_button(ui: &mut egui::Ui, label: &str, dark: bool) -> egui::Response {
-    ui.add(
-        egui::Button::new(RichText::new(label).size(11.5).color(text_primary(dark)))
-            .fill(card_bg(dark))
-            .stroke(Stroke::new(1.0, border_strong(dark)))
-            .corner_radius(CornerRadius::ZERO)
-            .min_size(Vec2::new(26.0, 22.0)),
+fn editor_control_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    dark: bool,
+    enabled: bool,
+) -> egui::Response {
+    neutral_button(
+        ui,
+        RichText::new(label).size(12.0).color(text_primary(dark)),
+        dark,
+        enabled,
+        Vec2::new(28.0, 24.0),
     )
 }
 
@@ -5793,13 +5934,12 @@ fn editor_toolbar_button_enabled(
     dark: bool,
     enabled: bool,
 ) -> egui::Response {
-    ui.add_enabled(
+    neutral_button(
+        ui,
+        RichText::new(label).size(11.5).color(text_primary(dark)),
+        dark,
         enabled,
-        egui::Button::new(RichText::new(label).size(11.5).color(text_primary(dark)))
-            .fill(card_bg(dark))
-            .stroke(Stroke::new(1.0, border_strong(dark)))
-            .corner_radius(CornerRadius::ZERO)
-            .min_size(Vec2::new(0.0, 30.0)),
+        Vec2::new(0.0, 30.0),
     )
 }
 
@@ -5963,18 +6103,19 @@ fn target_slider(ui: &mut egui::Ui, min: u64, max: u64, value: u64, dark: bool) 
         CornerRadius::ZERO,
         accent_fill(dark),
     );
-    let handle_width = if response.hovered() || response.dragged() {
-        6.0
-    } else {
-        4.0
-    };
+    let handle_active = response.hovered() || response.dragged();
+    let handle_width = if handle_active { 6.0 } else { 4.0 };
     painter.rect_filled(
         egui::Rect::from_center_size(
             egui::pos2(handle_x, rect.center().y),
             Vec2::new(handle_width, 20.0),
         ),
         CornerRadius::ZERO,
-        accent_fill(dark),
+        if handle_active {
+            accent_hover_fill(dark)
+        } else {
+            accent_fill(dark)
+        },
     );
 
     let cursor = if response.dragged() {
@@ -6783,22 +6924,13 @@ fn choice_button(ui: &mut egui::Ui, label: &str, selected: bool, dark: bool) -> 
     } else {
         text_primary(dark)
     };
-    let fill = if selected {
-        accent_soft(dark)
-    } else {
-        card_bg(dark)
-    };
-    let stroke_color = if selected {
-        accent_border(dark)
-    } else {
-        border(dark)
-    };
-    ui.add(
-        egui::Button::new(RichText::new(label).size(12.0).color(text_color))
-            .fill(fill)
-            .stroke(Stroke::new(1.0, stroke_color))
-            .corner_radius(CornerRadius::ZERO)
-            .min_size(Vec2::new(0.0, 30.0)),
+    toggle_button(
+        ui,
+        RichText::new(label).size(12.0).color(text_color),
+        dark,
+        true,
+        Vec2::new(0.0, 30.0),
+        selected,
     )
     .clicked()
 }
@@ -6947,19 +7079,20 @@ fn export_dialog_contents(
         warn_banner(ui, &banner, dark);
         if let Some(smallest) = &dialog.smallest {
             ui.add_space(6.0);
-            let save_smallest = egui::Button::new(
+            if primary_button(
+                ui,
                 RichText::new(format!(
                     "save at {} instead",
                     image::format_bytes(smallest.size_bytes)
                 ))
                 .size(11.5)
                 .color(on_accent(dark)),
+                dark,
+                !dialog.running,
+                Vec2::new(0.0, 28.0),
             )
-            .fill(accent_fill(dark))
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::ZERO)
-            .min_size(Vec2::new(0.0, 28.0));
-            if ui.add_enabled(!dialog.running, save_smallest).clicked() {
+            .clicked()
+            {
                 action = DialogAction::SaveSmallest;
             }
         }
@@ -6979,13 +7112,15 @@ fn export_dialog_contents(
     ui.add_space(14.0);
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let export_button =
-                egui::Button::new(RichText::new("export").size(12.5).color(on_accent(dark)))
-                    .fill(accent_fill(dark))
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::ZERO)
-                    .min_size(Vec2::new(88.0, 32.0));
-            if ui.add_enabled(!dialog.running, export_button).clicked() {
+            if primary_button(
+                ui,
+                RichText::new("export").size(12.5).color(on_accent(dark)),
+                dark,
+                !dialog.running,
+                Vec2::new(88.0, 32.0),
+            )
+            .clicked()
+            {
                 action = DialogAction::Export;
             }
             let cancel_button = egui::Button::new(RichText::new("cancel").size(12.5))
@@ -7149,28 +7284,29 @@ fn video_export_dialog_contents(
                 image::format_bytes(overshoot.size_bytes)
             );
             ui.horizontal(|ui| {
-                if overshoot.can_retry {
-                    let try_again = egui::Button::new(
+                if overshoot.can_retry
+                    && primary_button(
+                        ui,
                         RichText::new("try again").size(11.5).color(on_accent(dark)),
+                        dark,
+                        !dialog.running,
+                        Vec2::new(0.0, 28.0),
                     )
-                    .fill(accent_fill(dark))
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::ZERO)
-                    .min_size(Vec2::new(0.0, 28.0));
-                    if ui.add_enabled(!dialog.running, try_again).clicked() {
-                        action = DialogAction::TryAgain;
-                    }
+                    .clicked()
+                {
+                    action = DialogAction::TryAgain;
                 }
-                let save_button = egui::Button::new(
+                if neutral_button(
+                    ui,
                     RichText::new(save_label)
                         .size(11.5)
                         .color(text_primary(dark)),
+                    dark,
+                    !dialog.running,
+                    Vec2::new(0.0, 28.0),
                 )
-                .fill(card_bg(dark))
-                .stroke(Stroke::new(1.0, border_strong(dark)))
-                .corner_radius(CornerRadius::ZERO)
-                .min_size(Vec2::new(0.0, 28.0));
-                if ui.add_enabled(!dialog.running, save_button).clicked() {
+                .clicked()
+                {
                     action = DialogAction::AcceptOvershoot;
                 }
             });
@@ -7205,13 +7341,15 @@ fn video_export_dialog_contents(
     ui.add_space(14.0);
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let export_button =
-                egui::Button::new(RichText::new("export").size(12.5).color(on_accent(dark)))
-                    .fill(accent_fill(dark))
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::ZERO)
-                    .min_size(Vec2::new(88.0, 32.0));
-            if ui.add_enabled(!dialog.running, export_button).clicked() {
+            if primary_button(
+                ui,
+                RichText::new("export").size(12.5).color(on_accent(dark)),
+                dark,
+                !dialog.running,
+                Vec2::new(88.0, 32.0),
+            )
+            .clicked()
+            {
                 action = DialogAction::Export;
             }
             let cancel_button = egui::Button::new(RichText::new("cancel").size(12.5))
@@ -7371,6 +7509,38 @@ fn accent_border(dark: bool) -> Color32 {
         Color32::from_rgba_unmultiplied(61, 220, 132, 110)
     } else {
         Color32::from_rgb(120, 190, 150)
+    }
+}
+
+fn button_hover_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(24, 48, 35)
+    } else {
+        Color32::from_rgb(230, 246, 237)
+    }
+}
+
+fn button_active_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(38, 78, 56)
+    } else {
+        Color32::from_rgb(214, 240, 226)
+    }
+}
+
+fn accent_hover_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(102, 235, 160)
+    } else {
+        Color32::from_rgb(18, 112, 54)
+    }
+}
+
+fn accent_active_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(48, 195, 116)
+    } else {
+        Color32::from_rgb(16, 100, 48)
     }
 }
 
@@ -7879,7 +8049,8 @@ mod tests {
         configure_fonts(&ctx);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let nav_glyphs: String = Section::ALL.iter().map(|section| section.glyph()).collect();
-            let text_glyphs = "v1.0.1 · — $ >_ // [ok] [ok] [--] [!!] -> [ ] 0123456789.%,:+-()x";
+            let text_glyphs =
+                "v1.0.2 · — $ >_ // [ok] [ok] [--] [!!] -> [ ] 0123456789.%,:+-()x✂⎘🗑";
 
             ui.ctx().fonts_mut(|fonts| {
                 let font = FontId::proportional(14.0);
