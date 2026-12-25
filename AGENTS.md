@@ -6,7 +6,7 @@ Guidance for coding agents working in this repository.
 
 Lazy Media Tools — a Linux-native desktop toolbox (Rust, edition 2024, egui/eframe 0.38) for image and video jobs. It shells out to the device's own `ffmpeg`/`ffprobe` and ships as an AppImage. App ID, desktop file, and icon share the name `dev.asadn.LazyMediaTools`. Repo: `Asad-Naseer/lazymediatools`, branch `main`.
 
-Status: v1.0.0 — Image page (target-size compression, resize, format conversion), Video page (target-size compression, resize, format conversion) and Editor page (clip timeline with trim/split/reorder, speed, black-box and text overlays, scrubbing/playback preview with rendered smooth-motion cache, undo, single-pass export) work.
+Status: v1.0.1 (unreleased) — Image page (target-size compression, resize, format conversion), Video page (target-size compression, resize, format conversion) and Editor page (clip timeline with trim/split/reorder, speed, black-box and text overlays, scrubbing/playback preview with rendered smooth-motion cache, undo, single-pass export) and in-app GitHub Releases updater work.
 
 ## Be succinct
 
@@ -40,6 +40,7 @@ Launching the app opens a real window on the user's desktop; keep smoke tests br
 - `src/main.rs` — window setup (app ID, icon, size) and `eframe::run_native`.
 - `src/app.rs` — all UI: sidebar, Home, runtime check, tool pages, theme helpers, tests.
 - `src/ffmpeg.rs` — PATH lookup and version probing for `ffmpeg`/`ffprobe`; unit-tested.
+- `src/update.rs` — GitHub Releases update checks, download, checksum verification and AppImage replacement; unit-tested.
 - `src/image.rs` — image probing and ffmpeg export pipeline (target-size compression, resizing, conversion); unit-tested.
 - `src/video.rs` — video probing and ffmpeg export pipeline (2-pass target-size encoding, height presets, MP4/MKV H.264/AAC conversion); unit-tested.
 - `src/editor.rs` — timeline model, preview frame decoding and single-pass ffmpeg timeline export (trims, audio levels/fades, drawbox/drawtext overlays); unit-tested.

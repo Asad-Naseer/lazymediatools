@@ -5,6 +5,7 @@ mod editor;
 mod ffmpeg;
 mod image;
 mod tools;
+mod update;
 mod video;
 
 use std::ffi::OsString;

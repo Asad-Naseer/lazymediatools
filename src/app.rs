@@ -18,12 +18,16 @@ use crate::image::{
     self, ExportChoice, ExportOutcome, ExportRequest, ImageFormat, ImageInfo, ResizePreset,
 };
 use crate::tools::{self, APP_VERSION, Section, ToolPage};
+use crate::update;
 use crate::video::{self, HeightPreset, VideoFormat, VideoInfo};
 
 const ACCENT_DARK: Color32 = Color32::from_rgb(0x3D, 0xDC, 0x84);
 const ACCENT_LIGHT: Color32 = Color32::from_rgb(0x15, 0x80, 0x3D);
 const WARN_AMBER: Color32 = Color32::from_rgb(0xF5, 0xA5, 0x24);
 const WARN_LIGHT: Color32 = Color32::from_rgb(0xB4, 0x53, 0x09);
+const OFFLINE_DARK: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
+const OFFLINE_LIGHT: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
+const OFFLINE_FEEDBACK: Duration = Duration::from_secs(5);
 
 pub struct LazyMediaApp {
     section: Section,
@@ -36,6 +40,42 @@ pub struct LazyMediaApp {
     editor: EditorState,
     last_save_dir: Option<PathBuf>,
     runtime_recheck: Option<Instant>,
+    update: UpdateState,
+}
+
+enum UpdateEvent {
+    Checked(Option<update::ReleaseInfo>),
+    Downloaded(PathBuf),
+}
+
+#[derive(Clone)]
+enum UpdateRetry {
+    Check,
+    Download(update::ReleaseInfo),
+}
+
+enum UpdatePhase {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(update::ReleaseInfo),
+    Downloading(update::ReleaseInfo),
+    Offline { until: Instant, message: String },
+    Failed { message: String, retry: UpdateRetry },
+}
+
+struct UpdateState {
+    phase: UpdatePhase,
+    receiver: Option<Receiver<Result<UpdateEvent, update::UpdateError>>>,
+}
+
+impl UpdateState {
+    fn new() -> Self {
+        Self {
+            phase: UpdatePhase::Idle,
+            receiver: None,
+        }
+    }
 }
 
 struct TargetSizeState {
@@ -597,6 +637,7 @@ impl LazyMediaApp {
             style.visuals.hyperlink_color = accent_text(dark);
             style.visuals.selection.bg_fill = accent_soft(dark);
             style.visuals.selection.stroke = Stroke::new(1.0, accent_text(dark));
+            style.visuals.interact_cursor = Some(CursorIcon::PointingHand);
 
             let widgets = &mut style.visuals.widgets;
             widgets.noninteractive.corner_radius = CornerRadius::ZERO;
@@ -637,7 +678,7 @@ impl LazyMediaApp {
         cc.egui_ctx.set_theme(theme_preference(applied_theme));
         spawn_system_theme_watcher(cc.egui_ctx.clone(), Arc::clone(&system_theme));
 
-        Self {
+        let mut app = Self {
             section: Section::Home,
             theme,
             applied_theme,
@@ -648,6 +689,212 @@ impl LazyMediaApp {
             editor: EditorState::new(),
             last_save_dir: load_last_save_dir(),
             runtime_recheck: None,
+            update: UpdateState::new(),
+        };
+        app.start_update_check(&cc.egui_ctx);
+        app
+    }
+
+    fn start_update_check(&mut self, ctx: &egui::Context) {
+        if self.update.receiver.is_some() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.update.receiver = Some(receiver);
+        self.update.phase = UpdatePhase::Checking;
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = update::check_for_update().map(UpdateEvent::Checked);
+            let _ = sender.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_update_download(&mut self, ctx: &egui::Context, release: update::ReleaseInfo) {
+        if self.update.receiver.is_some() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.update.receiver = Some(receiver);
+        self.update.phase = UpdatePhase::Downloading(release.clone());
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = update::download_and_install(&release).map(UpdateEvent::Downloaded);
+            let _ = sender.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_update(&mut self, ctx: &egui::Context) {
+        if let UpdatePhase::Offline { until, .. } = &self.update.phase {
+            let now = Instant::now();
+            if now >= *until {
+                self.update.phase = UpdatePhase::Idle;
+            } else {
+                ctx.request_repaint_after(*until - now);
+                return;
+            }
+        }
+        let Some(receiver) = &self.update.receiver else {
+            return;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                None
+            }
+            Err(TryRecvError::Disconnected) => Some(Err(update::UpdateError::Failed(
+                "The update worker stopped unexpectedly.".to_owned(),
+            ))),
+        };
+        let Some(result) = result else {
+            return;
+        };
+        self.update.receiver = None;
+        match result {
+            Ok(UpdateEvent::Checked(Some(release))) => {
+                self.update.phase = UpdatePhase::Available(release);
+            }
+            Ok(UpdateEvent::Checked(None)) => {
+                self.update.phase = UpdatePhase::UpToDate;
+            }
+            Ok(UpdateEvent::Downloaded(path)) => match update::launch_updated(&path) {
+                Ok(()) => {
+                    self.update.phase = UpdatePhase::Idle;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Err(error) => {
+                    self.update.phase = UpdatePhase::Failed {
+                        message: error.message().to_owned(),
+                        retry: UpdateRetry::Check,
+                    };
+                }
+            },
+            Err(error) => {
+                if error.is_offline() {
+                    self.update.phase = UpdatePhase::Offline {
+                        until: Instant::now() + OFFLINE_FEEDBACK,
+                        message: error.message().to_owned(),
+                    };
+                } else {
+                    let retry = match &self.update.phase {
+                        UpdatePhase::Downloading(release) => UpdateRetry::Download(release.clone()),
+                        _ => UpdateRetry::Check,
+                    };
+                    self.update.phase = UpdatePhase::Failed {
+                        message: error.message().to_owned(),
+                        retry,
+                    };
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn update_button(&mut self, ui: &mut egui::Ui, dark: bool) {
+        if let UpdatePhase::Offline { message, .. } = &self.update.phase {
+            let response = egui::Frame::new()
+                .fill(offline_soft(dark))
+                .stroke(Stroke::new(1.0, offline_border(dark)))
+                .corner_radius(CornerRadius::ZERO)
+                .inner_margin(Margin::symmetric(6, 2))
+                .show(ui, |ui| {
+                    ui.label(RichText::new("offline").size(9.5).color(offline_text(dark)));
+                })
+                .response;
+            response.on_hover_text(message);
+            return;
+        }
+        let (label, tooltip, enabled, highlight) = match &self.update.phase {
+            UpdatePhase::Idle => (
+                "check for updates",
+                "Check GitHub Releases for a newer version".to_owned(),
+                true,
+                false,
+            ),
+            UpdatePhase::Checking => (
+                "checking",
+                "Checking GitHub Releases...".to_owned(),
+                false,
+                false,
+            ),
+            UpdatePhase::UpToDate => (
+                "check for updates",
+                format!(
+                    "You are running the latest version (v{APP_VERSION}). Click to check again."
+                ),
+                true,
+                false,
+            ),
+            UpdatePhase::Available(release) => (
+                "update",
+                format!(
+                    "Update {} is available. Click to download, install and restart.",
+                    release.tag
+                ),
+                true,
+                true,
+            ),
+            UpdatePhase::Downloading(release) => (
+                "downloading",
+                format!("Downloading and verifying {}...", release.tag),
+                false,
+                true,
+            ),
+            UpdatePhase::Failed { message, .. } => {
+                ("retry", format!("{message}\nClick to retry."), true, false)
+            }
+            UpdatePhase::Offline { message, .. } => ("offline", message.clone(), false, false),
+        };
+        let color = if highlight {
+            accent_text(dark)
+        } else if enabled {
+            muted_text(dark)
+        } else {
+            faint_text(dark)
+        };
+        let button = egui::Button::new(RichText::new(label).size(10.0).color(color))
+            .corner_radius(CornerRadius::ZERO)
+            .min_size(Vec2::new(0.0, 18.0))
+            .fill(if highlight {
+                accent_soft(dark)
+            } else {
+                Color32::TRANSPARENT
+            })
+            .stroke(Stroke::new(
+                1.0,
+                if highlight {
+                    accent_border(dark)
+                } else {
+                    border(dark)
+                },
+            ));
+        let response = ui.add_enabled(enabled, button);
+        let response = if enabled {
+            response.on_hover_text(tooltip)
+        } else {
+            response.on_disabled_hover_text(tooltip)
+        };
+        if response.clicked() {
+            match &self.update.phase {
+                UpdatePhase::Idle | UpdatePhase::UpToDate => {
+                    self.start_update_check(ui.ctx());
+                }
+                UpdatePhase::Available(release) => {
+                    let release = release.clone();
+                    self.start_update_download(ui.ctx(), release);
+                }
+                UpdatePhase::Failed { retry, .. } => match retry.clone() {
+                    UpdateRetry::Check => self.start_update_check(ui.ctx()),
+                    UpdateRetry::Download(release) => {
+                        self.start_update_download(ui.ctx(), release);
+                    }
+                },
+                UpdatePhase::Checking
+                | UpdatePhase::Downloading(_)
+                | UpdatePhase::Offline { .. } => {}
+            }
         }
     }
 
@@ -689,21 +936,30 @@ impl LazyMediaApp {
                 ui.horizontal(|ui| {
                     brand_mark(ui, dark);
                     ui.add_space(2.0);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(
-                            RichText::new(tools::APP_NAME)
-                                .size(12.5)
-                                .color(text_primary(dark)),
-                        );
-                        ui.label(
-                            RichText::new(format!("v{APP_VERSION}"))
-                                .size(10.5)
-                                .color(muted_text(dark)),
-                        );
-                    });
+                    ui.label(
+                        RichText::new(tools::APP_NAME)
+                            .size(12.5)
+                            .color(text_primary(dark)),
+                    );
                 });
-                ui.add_space(20.0);
+                ui.add_space(5.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.label(
+                        RichText::new(format!("v{APP_VERSION}"))
+                            .size(10.0)
+                            .color(muted_text(dark)),
+                    );
+                    if matches!(self.update.phase, UpdatePhase::UpToDate) {
+                        ui.label(RichText::new("latest").size(10.0).color(accent_text(dark)));
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
+                    self.update_button(ui, dark);
+                });
+                ui.add_space(18.0);
 
                 ui.label(
                     RichText::new("// navigate")
@@ -2457,6 +2713,44 @@ impl LazyMediaApp {
                     self.editor.finish_undo_gesture();
                 }
 
+                let preview_cursor = if let Some(drag) = self.editor.preview_drag.as_ref() {
+                    Some(match drag.kind {
+                        PreviewDragKind::MoveBox | PreviewDragKind::MoveText => {
+                            CursorIcon::Grabbing
+                        }
+                        PreviewDragKind::ResizeBox | PreviewDragKind::ResizeText => {
+                            CursorIcon::ResizeNwSe
+                        }
+                    })
+                } else if let Some(pointer) =
+                    pointer.filter(|pointer| canvas_rect.contains(*pointer))
+                {
+                    let mut cursor = None;
+                    for index in (0..self.editor.overlays.len()).rev() {
+                        let overlay = &self.editor.overlays[index];
+                        if !overlay.active_at(playhead) {
+                            continue;
+                        }
+                        let bounds = overlay_bounds(overlay, canvas_rect);
+                        if self.editor.selected_overlay == Some(index)
+                            && overlay_handle_rect(bounds).contains(pointer)
+                        {
+                            cursor = Some(CursorIcon::ResizeNwSe);
+                            break;
+                        }
+                        if bounds.contains(pointer) {
+                            cursor = Some(CursorIcon::Grab);
+                            break;
+                        }
+                    }
+                    cursor
+                } else {
+                    None
+                };
+                if let Some(cursor) = preview_cursor {
+                    ui.ctx().set_cursor_icon(cursor);
+                }
+
                 let painter = ui.painter_at(canvas_rect);
                 painter.rect_filled(canvas_rect, CornerRadius::ZERO, Color32::BLACK);
                 let texture_matches = if playing {
@@ -4128,6 +4422,67 @@ impl LazyMediaApp {
         };
         painter.rect_filled(scrollbar_thumb, CornerRadius::ZERO, thumb_color);
 
+        let timeline_cursor = if let Some(drag) = self.editor.timeline_drag {
+            Some(match drag {
+                TimelineDrag::ClipMove { .. } | TimelineDrag::OverlayMove { .. } => {
+                    CursorIcon::Grabbing
+                }
+                TimelineDrag::Scrollbar { .. } => CursorIcon::Grabbing,
+                TimelineDrag::ClipTrimIn { .. }
+                | TimelineDrag::ClipTrimOut { .. }
+                | TimelineDrag::OverlayTrimStart { .. }
+                | TimelineDrag::OverlayTrimEnd { .. }
+                | TimelineDrag::Scrub { .. } => CursorIcon::ResizeHorizontal,
+            })
+        } else if let Some(pointer) =
+            pointer.filter(|pointer| response.contains_pointer() && rect.contains(*pointer))
+        {
+            if geom.scrollbar_hit().contains(pointer) {
+                (geom.max_scroll > 0.0).then_some(CursorIcon::Grab)
+            } else if geom.ruler.contains(pointer) {
+                Some(CursorIcon::ResizeHorizontal)
+            } else if pointer.x >= track_left {
+                let mut cursor = None;
+                for orect in geom.overlay_rects.iter().rev() {
+                    if orect.contains(pointer) {
+                        let dl = (pointer.x - orect.left()).abs();
+                        let dr = (orect.right() - pointer.x).abs();
+                        cursor = Some(if (dl <= 5.0 && dl <= dr) || dr <= 5.0 {
+                            CursorIcon::ResizeHorizontal
+                        } else {
+                            CursorIcon::Grab
+                        });
+                        break;
+                    }
+                }
+                if cursor.is_none() && geom.video.contains(pointer) {
+                    for crect in geom.clip_rects.iter().rev() {
+                        if crect.contains(pointer) {
+                            let dl = (pointer.x - crect.left()).abs();
+                            let dr = (crect.right() - pointer.x).abs();
+                            cursor = Some(if (dl <= 6.0 && dl <= dr) || dr <= 6.0 {
+                                CursorIcon::ResizeHorizontal
+                            } else {
+                                CursorIcon::Grab
+                            });
+                            break;
+                        }
+                    }
+                }
+                if cursor.is_none() && !geom.video.contains(pointer) {
+                    cursor = Some(CursorIcon::ResizeHorizontal);
+                }
+                cursor
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(cursor) = timeline_cursor {
+            ui.ctx().set_cursor_icon(cursor);
+        }
+
         response.context_menu(|ui| match self.editor.context_target {
             Some(ContextTarget::Clip(index)) if index < self.editor.clips.len() => {
                 let can_cut = editor::can_cut_clip(&self.editor.clips, index, self.editor.playhead);
@@ -4619,6 +4974,7 @@ impl eframe::App for LazyMediaApp {
             self.stop_editor_playback();
         }
         self.sync_theme(ui.ctx());
+        self.poll_update(ui.ctx());
         self.poll_image_job(ui.ctx());
         self.poll_video_job(ui.ctx());
         self.poll_editor_jobs(ui.ctx());
@@ -5621,7 +5977,12 @@ fn target_slider(ui: &mut egui::Ui, min: u64, max: u64, value: u64, dark: bool) 
         accent_fill(dark),
     );
 
-    let _ = response.on_hover_cursor(CursorIcon::PointingHand);
+    let cursor = if response.dragged() {
+        CursorIcon::Grabbing
+    } else {
+        CursorIcon::ResizeHorizontal
+    };
+    let _ = response.on_hover_and_drag_cursor(cursor);
     changed.then_some(new_value)
 }
 
@@ -7017,6 +7378,26 @@ fn ok_color(dark: bool) -> Color32 {
     if dark { ACCENT_DARK } else { ACCENT_LIGHT }
 }
 
+fn offline_text(dark: bool) -> Color32 {
+    if dark { OFFLINE_DARK } else { OFFLINE_LIGHT }
+}
+
+fn offline_soft(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(58, 22, 22)
+    } else {
+        Color32::from_rgb(254, 226, 226)
+    }
+}
+
+fn offline_border(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(127, 29, 29)
+    } else {
+        Color32::from_rgb(220, 38, 38)
+    }
+}
+
 fn warn_color(dark: bool) -> Color32 {
     if dark { WARN_AMBER } else { WARN_LIGHT }
 }
@@ -7498,7 +7879,7 @@ mod tests {
         configure_fonts(&ctx);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let nav_glyphs: String = Section::ALL.iter().map(|section| section.glyph()).collect();
-            let text_glyphs = "v1.0.0 · — $ >_ // [ok] [ok] [--] [!!] -> [ ] 0123456789.%,:+-()x";
+            let text_glyphs = "v1.0.1 · — $ >_ // [ok] [ok] [--] [!!] -> [ ] 0123456789.%,:+-()x";
 
             ui.ctx().fonts_mut(|fonts| {
                 let font = FontId::proportional(14.0);
