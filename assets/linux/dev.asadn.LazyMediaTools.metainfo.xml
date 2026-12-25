@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.asadn.LazyMediaTools</id>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Lazy Media Tools</name>
+  <summary>Compress, convert and edit images and videos with your local ffmpeg</summary>
+
+  <description>
+    <p>
+      Lazy Media Tools is a local-first desktop toolbox for everyday media jobs.
+      It uses the ffmpeg installation already present on your machine, so nothing
+      is uploaded and no codec packs are bundled.
+    </p>
+    <ul>
+      <li>Shrink images and videos to a target file size</li>
+      <li>Convert between common formats</li>
+      <li>Make small, focused edits with a minimal video editor</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">dev.asadn.LazyMediaTools.desktop</launchable>
+  <provides>
+    <binary>lazymediatools</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/Asad-Naseer/lazymediatools</url>
+  <url type="bugtracker">https://github.com/Asad-Naseer/lazymediatools/issues</url>
+
+  <developer id="dev.asadn">
+    <name>Asad Naseer</name>
+  </developer>
+
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+  </categories>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-25"/>
+  </releases>
+</component>

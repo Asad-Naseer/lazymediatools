@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Lazy Media Tools
+GenericName=Media Utilities
+Comment=Compress, convert and edit images and videos with your local ffmpeg
+Exec=lazymediatools %F
+Icon=dev.asadn.LazyMediaTools
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=ffmpeg;image;video;compress;convert;editor;media;
+StartupNotify=true
+StartupWMClass=dev.asadn.LazyMediaTools
