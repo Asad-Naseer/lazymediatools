@@ -10,12 +10,7 @@ Status: v1.0.2 released — Image page (target-size compression, resize, format 
 
 ## Be succinct
 
-- Answer first, then only the detail needed to act.
-- No preamble, no recap of the request, no filler or sign-offs.
-- When reporting work: what changed, where, and how it was verified. Don't narrate the steps.
-- Prefer short bullets over paragraphs. Use a table only when comparing options.
-- In code, comment only non-obvious "why", never restate what the code does.
-- Don't write docs, README sections, or summaries unless asked.
+Keep responses succinct and to the point.
 
 ## Commands
 
